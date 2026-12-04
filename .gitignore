@@ -1,0 +1,25 @@
+# Cartridges, BIOS images, and saves stay on the owner's device.
+# GitHub Pages publishes only /player, and that workflow fails if these
+# extensions show up inside it. *.md and *.bin are not ignored here because
+# they also name ordinary text and tool files; do not put ROMs in /player.
+*.gb
+*.gbc
+*.gba
+*.gen
+*.smd
+*.32x
+*.sav
+*.srm
+*.nes
+*.sfc
+*.smc
+*.z64
+*.n64
+*.v64
+*.nds
+*.iso
+*.cue
+*.chd
+*.7z
+*.zip
+node_modules/

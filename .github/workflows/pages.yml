@@ -1,0 +1,69 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Refuse game data in the published folder
+        run: |
+          set -euo pipefail
+          found=$(find player -type f \( \
+            -iname '*.gb' -o -iname '*.gbc' -o -iname '*.gba' -o \
+            -iname '*.md' -o -iname '*.gen' -o -iname '*.smd' -o \
+            -iname '*.32x' -o -iname '*.nes' -o -iname '*.sfc' -o \
+            -iname '*.smc' -o -iname '*.z64' -o -iname '*.n64' -o \
+            -iname '*.v64' -o -iname '*.nds' -o -iname '*.sav' -o \
+            -iname '*.srm' -o -iname '*.zip' -o -iname '*.7z' -o \
+            -iname '*.bin' -o -iname '*.iso' -o -iname '*.cue' -o \
+            -iname '*.chd' \
+          \) -print)
+          if [ -n "$found" ]; then
+            echo "Refusing to publish cartridges, BIOS, or saves:"
+            echo "$found"
+            exit 1
+          fi
+          test -f player/index.html
+          test -f player/manifest.webmanifest
+          test -f player/sw.js
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload player only
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: player
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
