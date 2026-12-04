@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Counter-Cade">
+<title>Retro Counter-Cade</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0b0b12;color:#e8e8f0;font-family:-apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 12px 12px}
+h1{font-size:1.4rem;letter-spacing:.1em;color:#ff3e9a;text-align:center;margin:14px 0}
+.bar{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:12px}
+button,label.btn,select{background:#1d1d2e;color:#fff;border:1px solid #3a3a5a;border-radius:10px;padding:10px 14px;font-size:1rem}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+#list button{text-align:left}
+#game{width:100%;height:70vh;display:none}
+.note{font-size:.85rem;color:#9a9ab0;text-align:center}
+</style>
+</head>
+<body>
+<h1>RETRO COUNTER-CADE</h1>
+<div class="bar" id="menu">
+  <select id="core">
+    <option value="nes">NES</option><option value="snes">SNES</option>
+    <option value="gb">Game Boy / GBC</option><option value="gba">GBA</option>
+    <option value="segaMD">Genesis</option><option value="n64">N64</option>
+    <option value="psx">PlayStation</option><option value="arcade">Arcade (MAME)</option>
+    <option value="atari2600">Atari 2600</option>
+  </select>
+  <label class="btn">Browse Local ROM<input type="file" id="file" hidden></label>
+</div>
+<div id="list"></div>
+<p class="note" id="msg">Pick a system, then Browse Local ROM (iCloud Drive works on iPhone/iPad).</p>
+<div id="game"><div id="emu"></div></div>
+<script>
+const ext={nes:'nes',sfc:'snes',smc:'snes',gb:'gb',gbc:'gb',gba:'gba',md:'segaMD',gen:'segaMD',bin:'segaMD',n64:'n64',z64:'n64',v64:'n64',cue:'psx',pbp:'psx',chd:'psx',a26:'atari2600',zip:'arcade'};
+function start(url,core,name){
+  document.getElementById('menu').style.display='none';
+  document.getElementById('list').style.display='none';
+  document.getElementById('msg').textContent=name;
+  document.getElementById('game').style.display='block';
+  window.EJS_player='#emu';window.EJS_core=core;window.EJS_gameUrl=url;window.EJS_gameName=name;
+  window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';window.EJS_startOnLoaded=true;
+  const s=document.createElement('script');s.src=EJS_pathtodata+'loader.js';document.body.appendChild(s);
+}
+document.getElementById('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const x=f.name.split('.').pop().toLowerCase();
+  const core=ext[x]&&x!=='zip'&&x!=='bin'?ext[x]:document.getElementById('core').value;
+  start(URL.createObjectURL(f),core,f.name);
+};
+fetch('roms.json').then(r=>r.json()).then(d=>{
+  const L=document.getElementById('list');
+  (d.roms||[]).forEach(r=>{const b=document.createElement('button');b.textContent=r.name;b.onclick=()=>start(r.url,r.core,r.name);L.appendChild(b);});
+}).catch(()=>{});
+</script>
+</body>
+</html>
