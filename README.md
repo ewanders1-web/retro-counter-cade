@@ -6,22 +6,18 @@ The emulator is [EmulatorJS](https://emulatorjs.org/) (GPL-3.0). Cores are loade
 
 ## Pages URL
 
-GitHub Pages publishes **only** the `/player` folder, via Actions.
-
-For this repository the site is:
-
 **https://ewanders1-web.github.io/retro-counter-cade/**
 
-The pattern for a project site is `https://<owner>.github.io/<repository>/`.
+The pattern for a project site is `https://<owner>.github.io/<repository>/`. That URL opens the player either way Pages is published:
+
+- **Deploy from a branch** (what this repo uses today) serves the whole `main` branch. The repo-root `index.html` immediately sends the browser to `./player/` with a meta refresh and `location.replace`. A plain link is there if both of those are ignored.
+- **GitHub Actions** uploads only the `/player` folder, so that folder *is* the site root. The redirect page is not in the upload. The same URL is the cabinet page, and it does not bounce to a nested `/player/player/` path.
 
 ## What to click in GitHub
 
-1. Open the repository **Settings → Pages**.
-2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
-3. Merge the player to `main`. The **Pages** workflow uploads `/player` and deploys it.
-4. If the first run sits at **Waiting for review**, open the **Actions** tab and approve the `github-pages` environment.
+Pages is already on for this repository. Nothing else is required for the link above.
 
-Do not switch Pages to **Deploy from a branch**. That would publish the whole repository. The Actions workflow is what keeps game files, if any are ever added outside `/player`, off the site. The workflow also fails if a ROM-like file is inside `/player`.
+To publish only `/player` later, open **Settings → Pages** and under **Build and deployment** set **Source** to **GitHub Actions**. The **Pages** workflow uploads `/player` and refuses the deploy if that folder contains a ROM, BIOS, or save. If a run sits at **Waiting for review**, open the **Actions** tab and approve the `github-pages` environment.
 
 ## On an iPhone or iPad
 
@@ -55,7 +51,7 @@ From the repository root:
 python3 -m http.server 8765
 ```
 
-Open `http://127.0.0.1:8765/player/`. The root `index.html` only points at `/player` and does not load an emulator.
+Open `http://127.0.0.1:8765/`. The root page redirects to `/player/`. The player itself does not load an emulator until you insert a file from your device.
 
 ## Files that were already in the repo
 

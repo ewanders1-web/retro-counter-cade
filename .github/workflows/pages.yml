@@ -44,6 +44,15 @@ jobs:
           test -f player/index.html
           test -f player/manifest.webmanifest
           test -f player/sw.js
+          # Branch deploys serve this redirect. Actions uploads only player/,
+          # so the cabinet page must not redirect or the site root would 404.
+          grep -q 'content="0; url=./player/"' index.html
+          grep -q 'location.replace("./player/")' index.html
+          grep -q 'href="./player/"' index.html
+          if grep -q 'location.replace("./player/")' player/index.html; then
+            echo "player/index.html must be the cabinet page, not a redirect"
+            exit 1
+          fi
 
   deploy:
     needs: check
