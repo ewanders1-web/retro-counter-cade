@@ -1,4 +1,4 @@
-const CACHE = "counter-cade-shell-v1";
+const CACHE = "counter-cade-shell-v2";
 const SHELL = [
   "./",
   "./index.html",
@@ -6,7 +6,9 @@ const SHELL = [
   "./css/cabinet.css",
   "./js/app.js",
   "./js/db.js",
+  "./js/names.js",
   "./js/systems.js",
+  "./js/zip.js",
   "./icons/icon-180.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

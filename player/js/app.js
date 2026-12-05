@@ -1,15 +1,11 @@
-import {
-  SYSTEMS,
-  acceptFor,
-  displayName,
-  extensionOf,
-  resolveSystem,
-  systemById,
-} from "./systems.js";
+import { FILE_ACCEPT, detectSystem, extensionOf, systemById, SYSTEMS } from "./systems.js";
+import { readZip } from "./zip.js";
+import { cleanTitle, isJunkTitle, matchSave, stateKeyFor, titleForGame } from "./names.js";
 import {
   clearForceSav,
   getGame,
   listGames,
+  patchGame,
   putCartridge,
   putSave,
   removeGame,
@@ -17,6 +13,7 @@ import {
 } from "./db.js";
 
 const CORE_CDN = "https://cdn.emulatorjs.org/stable/data/";
+const FILTER_KEY = "counter-cade-filter";
 
 const homeEl = document.querySelector("#home");
 const floorEl = document.querySelector("#floor");
@@ -27,20 +24,28 @@ const playStatus = document.querySelector("#play-status");
 const toastEl = document.querySelector("#toast");
 const chooserEl = document.querySelector("#chooser");
 const chooserList = document.querySelector("#chooser-list");
+const chooserTitle = document.querySelector("#chooser-title");
 const sheetEl = document.querySelector("#sheet");
+const renameForm = document.querySelector("#rename-form");
+const renameInput = document.querySelector("#rename-input");
 const dropVeil = document.querySelector("#dropveil");
 const romInput = document.querySelector("#rom-input");
 const savInput = document.querySelector("#sav-input");
 const iosTip = document.querySelector("#ios-tip");
+const editToggle = document.querySelector("#edit-toggle");
 
 let games = [];
 let active = null;
 let applyingSav = false;
 let booting = false;
+let adding = false;
+let editing = false;
+let filter = "all";
 let toastTimer = 0;
 let chooserResolve = null;
 let dragDepth = 0;
 let savTargetId = null;
+const memoryRoms = new Map();
 
 function wantsTouchControls() {
   const flag = new URLSearchParams(location.search).get("touch");
@@ -56,7 +61,7 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastEl.hidden = true;
-  }, 4800);
+  }, 6400);
 }
 
 function offerDownload(bytes, filename) {
@@ -83,11 +88,6 @@ function numericId(hex) {
   return value || 1;
 }
 
-function safeGameName(name, id) {
-  const base = displayName(name).replace(/[^a-zA-Z0-9._ -]+/g, " ").trim().slice(0, 48);
-  return (base || "cartridge") + "__" + id.slice(-12);
-}
-
 function copyBytes(data) {
   if (!data) return null;
   const view = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -95,173 +95,431 @@ function copyBytes(data) {
   return view.slice();
 }
 
+function exactBuffer(data) {
+  const view = data instanceof Uint8Array ? data : new Uint8Array(data);
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+}
+
 function savBuffer(bytes) {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
+function titleOf(game) {
+  return (game && (game.title || cleanTitle(game.name))) || "Untitled";
+}
+
+function downloadName(game) {
+  const base = titleOf(game)
+    .replace(/[^a-zA-Z0-9._ -]+/g, " ")
+    .trim()
+    .slice(0, 60);
+  return `${base || "game"}.sav`;
+}
+
+function rememberFilter(next) {
+  try {
+    sessionStorage.setItem(FILTER_KEY, next);
+  } catch {
+    /* private mode can refuse session storage */
+  }
+}
+
+function storedFilter() {
+  try {
+    const value = sessionStorage.getItem(FILTER_KEY);
+    if (value === "all" || SYSTEMS.some((system) => system.id === value)) return value;
+  } catch {
+    /* ignore */
+  }
+  return "all";
+}
+
+async function fingerprint(buffer) {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function migrate(list) {
+  for (const game of list) {
+    const patch = {};
+    if (!game.stateKey) patch.stateKey = stateKeyFor(game.name, game.id);
+    if (!game.title) {
+      let bytes = null;
+      const ext = extensionOf(game.name);
+      if (isJunkTitle(cleanTitle(game.name)) && (ext === "gb" || ext === "gbc" || ext === "gba")) {
+        try {
+          const full = await getGame(game.id);
+          if (full?.rom) bytes = new Uint8Array(full.rom);
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      patch.title = titleForGame(game.name, game.system, bytes);
+    }
+    if (!Object.keys(patch).length) continue;
+    try {
+      await patchGame(game.id, patch);
+      Object.assign(game, patch);
+    } catch (error) {
+      console.error(error);
+      Object.assign(game, patch);
+    }
+  }
+  return list;
+}
+
 async function refresh() {
-  games = await listGames();
-  games.sort((a, b) => b.lastPlayed - a.lastPlayed);
+  const listed = await listGames();
+  const migrated = await migrate(listed);
+  const ids = new Set(migrated.map((game) => game.id));
+  const extras = games.filter((game) => game.memoryOnly && !ids.has(game.id));
+  games = migrated.concat(extras);
   render();
 }
 
-function gamesFor(systemId) {
-  return games.filter((game) => game.system === systemId);
+function visibleGames() {
+  const list = filter === "all" ? games : games.filter((game) => game.system === filter);
+  return [...list].sort((a, b) =>
+    titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: "base", numeric: true }),
+  );
+}
+
+function setFilter(next) {
+  filter = next === "all" || SYSTEMS.some((system) => system.id === next) ? next : "all";
+  rememberFilter(filter);
+  for (const button of document.querySelectorAll(".filters button")) {
+    button.setAttribute("aria-selected", button.dataset.filter === filter ? "true" : "false");
+  }
+  render();
+}
+
+function setEditing(next) {
+  editing = next;
+  document.body.classList.toggle("is-editing", editing);
+  editToggle.setAttribute("aria-pressed", editing ? "true" : "false");
+  editToggle.textContent = editing ? "Done" : "Edit";
+  render();
 }
 
 function render() {
   floorEl.replaceChildren();
-  for (const system of SYSTEMS) {
-    const mine = gamesFor(system.id);
-    const latest = mine[0];
-    const article = document.createElement("article");
-    article.className = "cabinet" + (latest ? " has-cart" : "");
-    article.dataset.system = system.id;
-
-    const main = document.createElement("button");
-    main.type = "button";
-    main.className = "cab-main";
-    main.style.setProperty("--marquee", system.marquee);
-    main.style.setProperty("--ink", system.ink);
-    main.setAttribute(
-      "aria-label",
-      latest ? `Play ${latest.name} on ${system.name}` : `Insert a ${system.name} cartridge`,
-    );
-    main.innerHTML = `
-      <span class="marquee">
-        <span class="bulbs" aria-hidden="true"></span>
-        <span class="marquee-copy">
-          <span class="marquee-kicker"></span>
-          <span class="marquee-title"></span>
-        </span>
-      </span>
-      <span class="bezel">
-        <span class="crt">
-          <span class="crt-short"></span>
-          <span class="crt-name"></span>
-          <span class="crt-action"></span>
-        </span>
-      </span>
-      <span class="power-led" aria-hidden="true"></span>
-    `;
-    main.querySelector(".marquee-kicker").textContent = system.year;
-    main.querySelector(".marquee-title").textContent = system.name;
-    main.querySelector(".crt-short").textContent = system.short;
-    main.querySelector(".crt-name").textContent = latest ? displayName(latest.name) : "NO CARTRIDGE";
-    main.querySelector(".crt-action").textContent = latest ? "TAP TO PLAY" : "TAP TO INSERT";
-    main.addEventListener("click", () => {
-      if (latest) playStored(latest.id);
-      else pickRom(system.id);
-    });
-
-    const panel = document.createElement("div");
-    panel.className = "panel";
-    const insert = document.createElement("button");
-    insert.type = "button";
-    insert.className = "insert";
-    insert.textContent = "Insert";
-    insert.addEventListener("click", () => pickRom(system.id));
-    panel.appendChild(insert);
-
-    if (mine.length) {
-      const list = document.createElement("ul");
-      list.className = "recents";
-      for (const game of mine.slice(0, 6)) {
-        const item = document.createElement("li");
-        const play = document.createElement("button");
-        play.type = "button";
-        play.className = "recent";
-        play.textContent = displayName(game.name);
-        play.addEventListener("click", () => playStored(game.id));
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "more";
-        more.setAttribute("aria-label", `Options for ${game.name}`);
-        more.textContent = "•••";
-        more.addEventListener("click", () => openSheet(game.id));
-        item.append(play, more);
-        list.appendChild(item);
-      }
-      panel.appendChild(list);
-    } else {
-      const hint = document.createElement("p");
-      hint.className = "hint";
-      hint.textContent = system.exts.map((ext) => "." + ext).join("  ") + "  .zip";
-      panel.appendChild(hint);
-    }
-
-    article.append(main, panel);
-    floorEl.appendChild(article);
+  floorEl.appendChild(addTile());
+  const visible = visibleGames();
+  if (!visible.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = games.length
+      ? "No games for this system yet."
+      : "No games cached on this device yet.";
+    floorEl.appendChild(empty);
   }
+  for (const game of visible) floorEl.appendChild(gameTile(game));
 }
 
-function pickRom(systemId) {
-  romInput.dataset.system = systemId || "";
-  romInput.accept = acceptFor(systemId);
+function addTile() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "add-games";
+  button.className = "cabinet add-tile";
+  button.setAttribute("aria-label", "Add games");
+  button.innerHTML = `
+    <span class="marquee add-marquee">
+      <span class="bulbs" aria-hidden="true"></span>
+      <span class="marquee-copy">
+        <span class="marquee-kicker">YOUR FILES</span>
+        <span class="marquee-title">Add games</span>
+      </span>
+    </span>
+    <span class="bezel">
+      <span class="crt">
+        <span class="plus" aria-hidden="true">+</span>
+        <span class="crt-action">ONE OR MANY</span>
+      </span>
+    </span>
+  `;
+  button.addEventListener("click", openPicker);
+  return button;
+}
+
+function gameTile(game) {
+  const system = systemById(game.system) || {
+    badge: game.system || "?",
+    marquee: "#333",
+    ink: "#fff",
+  };
+  const label = titleOf(game);
+  const article = document.createElement("article");
+  article.className = "cabinet has-cart game-tile";
+  article.dataset.id = game.id;
+  article.dataset.system = game.system;
+
+  const main = document.createElement("button");
+  main.type = "button";
+  main.className = "cab-main";
+  main.style.setProperty("--marquee", system.marquee);
+  main.style.setProperty("--ink", system.ink);
+  main.setAttribute("aria-label", `${editing ? "Edit" : "Play"} ${label}, ${system.badge}`);
+  main.title = label;
+  main.innerHTML = `
+    <span class="marquee">
+      <span class="bulbs" aria-hidden="true"></span>
+      <span class="marquee-copy">
+        <span class="marquee-title"></span>
+      </span>
+      <span class="badge"></span>
+    </span>
+    <span class="bezel">
+      <span class="crt">
+        <span class="crt-action"></span>
+      </span>
+    </span>
+    <span class="power-led" aria-hidden="true"></span>
+  `;
+  main.querySelector(".marquee-title").textContent = label;
+  main.querySelector(".badge").textContent = system.badge;
+  main.querySelector(".crt-action").textContent = editing ? "TAP TO EDIT" : "TAP TO PLAY";
+  bindPress(
+    main,
+    () => openSheet(game.id),
+    () => {
+      if (editing) openSheet(game.id);
+      else playStored(game.id);
+    },
+  );
+  article.appendChild(main);
+  return article;
+}
+
+function bindPress(button, onLong, onTap) {
+  let timer = 0;
+  let long = false;
+  let startX = 0;
+  let startY = 0;
+  const clear = () => {
+    clearTimeout(timer);
+    timer = 0;
+  };
+  button.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    long = false;
+    startX = event.clientX;
+    startY = event.clientY;
+    clear();
+    timer = setTimeout(() => {
+      long = true;
+      timer = 0;
+      onLong();
+    }, 550);
+  });
+  button.addEventListener("pointermove", (event) => {
+    if (!timer) return;
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 14) clear();
+  });
+  button.addEventListener("pointerup", clear);
+  button.addEventListener("pointercancel", clear);
+  button.addEventListener("click", (event) => {
+    if (long) {
+      event.preventDefault();
+      event.stopPropagation();
+      long = false;
+      return;
+    }
+    onTap();
+  });
+  button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    clear();
+    long = true;
+    onLong();
+  });
+}
+
+function openPicker() {
+  romInput.accept = FILE_ACCEPT;
   romInput.value = "";
   romInput.click();
 }
 
-function openSavPicker(gameId) {
-  savTargetId = gameId;
-  savInput.value = "";
-  savInput.click();
+function baseName(name) {
+  const base = String(name || "").split(/[/\\]/).pop();
+  return base || "file";
 }
 
-async function fingerprint(file) {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+async function addFiles(fileList) {
+  if (adding) return;
+  const incoming = [...fileList];
+  if (!incoming.length) return;
+  adding = true;
+  const roms = [];
+  const savs = [];
+  const notes = [];
+  let storageBlocked = false;
+  try {
+    for (const file of incoming) {
+      const ext = extensionOf(file.name);
+      let buffer;
+      try {
+        buffer = await file.arrayBuffer();
+      } catch (error) {
+        console.error(error);
+        notes.push(`Couldn't read ${baseName(file.name)}.`);
+        continue;
+      }
+      if (ext === "sav" || ext === "srm") {
+        savs.push({ name: file.name, data: buffer });
+        continue;
+      }
+      if (ext === "zip") {
+        await takeZip(file.name, buffer, roms, savs, notes);
+        continue;
+      }
+      roms.push({ name: file.name, data: buffer });
+    }
+
+    const added = [];
+    const existing = [];
+    for (const rom of roms) {
+      try {
+        const result = await storeRom(rom);
+        if (result.status === "added") added.push(result.title);
+        else if (result.status === "exists") existing.push(result.title);
+        else if (result.message) notes.push(result.message);
+        if (result.memoryOnly) storageBlocked = true;
+      } catch (error) {
+        console.error(error);
+        notes.push(`Couldn't store ${baseName(rom.name)}.`);
+      }
+    }
+
+    let saved = 0;
+    for (const sav of savs) {
+      const match = matchSave(sav.name, games);
+      if (!match) {
+        notes.push(`No game matched ${baseName(sav.name)}.`);
+        continue;
+      }
+      if (match.ambiguous) {
+        notes.push(`${baseName(sav.name)} matches more than one game.`);
+        continue;
+      }
+      try {
+        await putSave(match.id, sav.data, { force: true });
+        const known = games.find((game) => game.id === match.id);
+        if (known) known.forceSav = true;
+        saved += 1;
+      } catch (error) {
+        console.error(error);
+        const mem = memoryRoms.get(match.id);
+        if (mem) {
+          mem.sav = sav.data;
+          mem.forceSav = true;
+          saved += 1;
+        } else {
+          notes.push(`Couldn't store ${baseName(sav.name)}.`);
+        }
+      }
+    }
+
+    try {
+      await refresh();
+    } catch (error) {
+      console.error(error);
+      render();
+    }
+    if (added.length || saved) setFilter("all");
+    if (storageBlocked) notes.unshift("This browser blocked local storage. Games stay for this visit only.");
+    summarize({ added, existing, saved, notes });
+  } finally {
+    adding = false;
+  }
 }
 
-async function readFiles(fileList, preferredId) {
-  const files = [...fileList];
-  const savFile = files.find((file) => /\.(sav|srm)$/i.test(file.name));
-  const roms = files.filter((file) => file !== savFile);
-  if (!roms.length) {
-    toast(savFile ? "Choose the game file too, not only the .sav." : "Choose a game file.");
+async function takeZip(name, buffer, roms, savs, notes) {
+  let entries = [];
+  try {
+    entries = await readZip(buffer);
+  } catch (error) {
+    notes.push(`${baseName(name)}: ${error.message || "couldn't be read."}`);
     return;
   }
-  if (roms.length > 1) toast("Using the first game file.");
-  const romFile = roms[0];
-  const ext = extensionOf(romFile.name);
-  let resolved = resolveSystem(preferredId, ext);
-  if (resolved.ask) resolved = { id: await chooseSystem() };
-  if (resolved.error) {
-    toast(resolved.error);
+  let found = 0;
+  for (const entry of entries) {
+    const ext = extensionOf(entry.name);
+    if (ext === "sav" || ext === "srm") {
+      savs.push(entry);
+      found += 1;
+    } else if (ext && ext !== "zip") {
+      roms.push(entry);
+      found += 1;
+    }
+  }
+  if (found) return;
+  const systemId = await chooseSystem(`Which system is ${baseName(name)} for?`);
+  if (!systemId) {
+    notes.push(`Skipped ${baseName(name)}.`);
     return;
   }
-  if (!resolved.id) return;
-  if (resolved.redirected) toast(`Opening on the ${systemById(resolved.id).name} cabinet.`);
+  roms.push({ name, data: buffer, system: systemId });
+}
 
-  const hash = await fingerprint(romFile);
-  const id = `${resolved.id}:${hash}`;
-  const romBuffer = await romFile.arrayBuffer();
-  const existing = games.find((game) => game.id === id);
+async function storeRom(rom) {
+  const bytes = new Uint8Array(rom.data);
+  const buffer = exactBuffer(bytes);
+  let systemId = rom.system || "";
+  if (!systemId) {
+    const detected = detectSystem(rom.name, bytes);
+    if (detected.error) return { status: "skip", message: `${baseName(rom.name)}: ${detected.error}` };
+    if (!detected.id) return { status: "skip", message: `Skipped ${baseName(rom.name)}.` };
+    systemId = detected.id;
+  }
+  const hash = await fingerprint(buffer);
+  const id = `${systemId}:${hash}`;
+  const prior = games.find((game) => game.id === id);
+  if (prior) return { status: "exists", title: titleOf(prior), id };
+  const title = titleForGame(rom.name, systemId, bytes);
   const meta = {
     id,
-    system: resolved.id,
-    name: romFile.name,
-    size: romFile.size,
-    numericId: existing ? existing.numericId : numericId(hash),
-    addedAt: existing ? existing.addedAt : Date.now(),
-    lastPlayed: Date.now(),
-    forceSav: Boolean(savFile),
+    system: systemId,
+    name: baseName(rom.name),
+    title,
+    titleLocked: false,
+    stateKey: stateKeyFor(rom.name, id),
+    size: buffer.byteLength,
+    numericId: numericId(hash),
+    addedAt: Date.now(),
+    lastPlayed: 0,
+    forceSav: false,
   };
-  let sav = null;
-  if (savFile) sav = await savFile.arrayBuffer();
   try {
-    await putCartridge(meta, romBuffer);
-    if (sav) await putSave(id, sav, { force: true });
-    else if (existing) sav = (await getGame(id))?.sav || null;
+    await putCartridge(meta, buffer);
   } catch (error) {
     console.error(error);
-    toast("Couldn't store this cartridge on the device. Playing it this once.");
+    meta.memoryOnly = true;
+    memoryRoms.set(id, { ...meta, rom: buffer, sav: null });
   }
-  await refresh();
-  await launch({ ...meta, rom: romBuffer, sav, forceSav: Boolean(savFile) });
+  games.push(memoryRoms.get(id) || meta);
+  return { status: "added", title, id, memoryOnly: Boolean(meta.memoryOnly) };
 }
 
-function chooseSystem() {
+function summarize({ added, existing, saved, notes }) {
+  const parts = [];
+  if (added.length === 1) parts.push(`Added ${added[0]}.`);
+  else if (added.length > 1) parts.push(`Added ${added.length} games.`);
+  if (!added.length && existing.length) {
+    parts.push(
+      existing.length === 1
+        ? `${existing[0]} is already in the library.`
+        : `${existing.length} games were already in the library.`,
+    );
+  }
+  if (saved === 1) parts.push("Stored 1 save.");
+  else if (saved > 1) parts.push(`Stored ${saved} saves.`);
+  if (notes.length) parts.push(notes.slice(0, 3).join(" "));
+  toast(parts.length ? parts.join(" ") : "Nothing new to add.");
+}
+
+function chooseSystem(prompt) {
+  chooserTitle.textContent = prompt || "Which system is this zip for?";
   chooserList.replaceChildren();
   for (const system of SYSTEMS) {
     const button = document.createElement("button");
@@ -283,11 +541,25 @@ function finishChoose(id) {
   if (resolve) resolve(id);
 }
 
+async function loadPlayable(id) {
+  try {
+    const stored = await getGame(id);
+    if (stored?.rom) return stored;
+  } catch (error) {
+    console.error(error);
+  }
+  return memoryRoms.get(id) || null;
+}
+
 async function playStored(id) {
-  const game = await getGame(id);
+  const game = await loadPlayable(id);
   if (!game?.rom) {
-    toast("That cartridge is no longer in this browser's storage.");
-    await refresh();
+    toast("That game is no longer stored in this browser.");
+    try {
+      await refresh();
+    } catch {
+      render();
+    }
     return;
   }
   game.lastPlayed = Date.now();
@@ -296,7 +568,8 @@ async function playStored(id) {
   } catch (error) {
     console.error(error);
   }
-  await refresh();
+  const known = games.find((item) => item.id === id);
+  if (known) known.lastPlayed = game.lastPlayed;
   await launch(game);
 }
 
@@ -316,17 +589,18 @@ function showTouchPad() {
 async function launch(game) {
   const system = systemById(game.system);
   if (!system || !game.rom) {
-    toast("This cartridge can't be started.");
+    toast("This game can't be started.");
     return;
   }
   if (booting) return;
   booting = true;
   active = game;
   applyingSav = false;
+  closeSheet();
   homeEl.hidden = true;
   playEl.hidden = false;
   document.body.classList.add("playing");
-  playTitle.textContent = displayName(game.name);
+  playTitle.textContent = titleOf(game);
   playStatus.textContent = "Powering on… tap POWER when it lights.";
   gameHost.replaceChildren();
   const slot = document.createElement("div");
@@ -334,7 +608,7 @@ async function launch(game) {
   gameHost.appendChild(slot);
 
   const touch = wantsTouchControls();
-  const filename = game.name && extensionOf(game.name) ? game.name : `cartridge.${system.exts[0]}`;
+  const filename = game.name && extensionOf(game.name) ? game.name : `game.${system.exts[0]}`;
   const defaults = {
     "save-state-location": "browser",
     "save-save-interval": "30",
@@ -344,7 +618,7 @@ async function launch(game) {
   window.EJS_player = "#emu";
   window.EJS_core = system.core;
   window.EJS_gameUrl = new File([game.rom], filename, { type: "application/octet-stream" });
-  window.EJS_gameName = safeGameName(game.name, game.id);
+  window.EJS_gameName = game.stateKey || stateKeyFor(game.name, game.id);
   window.EJS_gameID = game.numericId;
   window.EJS_pathtodata = CORE_CDN;
   window.EJS_startOnLoaded = false;
@@ -398,7 +672,7 @@ async function launch(game) {
       return;
     }
     storeSav(game.id, bytes);
-    offerDownload(bytes, displayName(game.name) + ".sav");
+    offerDownload(bytes, downloadName(game));
   };
   window.EJS_onLoadSave = () => openSavPicker(game.id);
 
@@ -430,7 +704,7 @@ async function onGameStart(game) {
     }
     game.forceSav = false;
     if (wrote) window.EJS_emulator?.gameManager?.restart?.();
-    else toast("Save is stored. Import it again from the cabinet if the game didn't pick it up.");
+    else toast("Save is stored. Import it again from this game if it didn't pick up.");
   } finally {
     applyingSav = false;
   }
@@ -455,10 +729,13 @@ function writeSav(bytes) {
 }
 
 async function storeSav(id, bytes) {
+  const buffer = savBuffer(bytes);
   try {
-    await putSave(id, savBuffer(bytes), { force: false });
+    await putSave(id, buffer, { force: false });
   } catch (error) {
     console.error(error);
+    const mem = memoryRoms.get(id);
+    if (mem) mem.sav = buffer;
   }
 }
 
@@ -481,14 +758,21 @@ async function exportSav(id) {
       console.error(error);
     }
   }
-  if (!bytes) bytes = copyBytes((await getGame(id))?.sav);
+  if (!bytes) {
+    try {
+      bytes = copyBytes((await getGame(id))?.sav);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  if (!bytes) bytes = copyBytes(memoryRoms.get(id)?.sav);
   if (!bytes) {
     toast("No .sav yet. Save inside the game first, or import one.");
     return;
   }
   const game = games.find((item) => item.id === id) || active;
   await storeSav(id, bytes);
-  offerDownload(bytes, displayName(game ? game.name : "cartridge") + ".sav");
+  offerDownload(bytes, downloadName(game));
 }
 
 async function importSav(id, file) {
@@ -497,34 +781,108 @@ async function importSav(id, file) {
     await putSave(id, bytes.buffer, { force: true });
   } catch (error) {
     console.error(error);
-    toast("Couldn't store that .sav on this device.");
-    return;
+    const mem = memoryRoms.get(id);
+    if (!mem) {
+      toast("Couldn't store that .sav on this device.");
+      return;
+    }
+    mem.sav = bytes.buffer;
+    mem.forceSav = true;
   }
+  const known = games.find((item) => item.id === id);
+  if (known) known.forceSav = true;
   if (active && active.id === id && window.EJS_emulator) {
     if (writeSav(bytes)) {
-      await clearForceSav(id);
+      try {
+        await clearForceSav(id);
+      } catch (error) {
+        console.error(error);
+      }
       window.EJS_emulator.gameManager?.restart?.();
       toast("Save imported.");
     } else {
-      toast("Save stored. It will load the next time this cartridge powers on.");
+      toast("Save stored. It will load the next time this game powers on.");
     }
   } else {
-    toast("Save stored. It will load the next time this cartridge powers on.");
+    toast("Save stored. It will load the next time this game powers on.");
   }
   closeSheet();
+}
+
+function openSavPicker(gameId) {
+  savTargetId = gameId;
+  savInput.value = "";
+  savInput.click();
 }
 
 function openSheet(id) {
   const game = games.find((item) => item.id === id);
   if (!game) return;
   sheetEl.dataset.id = id;
-  sheetEl.querySelector("#sheet-title").textContent = game.name;
+  sheetEl.querySelector("#sheet-title").textContent = titleOf(game);
+  renameForm.hidden = true;
+  renameInput.value = titleOf(game);
+  document.querySelector("#sheet-rename").hidden = false;
   sheetEl.hidden = false;
 }
 
 function closeSheet() {
   sheetEl.hidden = true;
+  renameForm.hidden = true;
   delete sheetEl.dataset.id;
+}
+
+async function saveRename(event) {
+  event.preventDefault();
+  const id = sheetEl.dataset.id;
+  if (!id) return;
+  const title = renameInput.value.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!title) {
+    toast("Give the game a name.");
+    return;
+  }
+  const known = games.find((item) => item.id === id);
+  const mem = memoryRoms.get(id);
+  try {
+    await patchGame(id, { title, titleLocked: true });
+  } catch (error) {
+    console.error(error);
+    if (!known?.memoryOnly && !mem) {
+      toast("Couldn't rename this game.");
+      return;
+    }
+  }
+  if (known) {
+    known.title = title;
+    known.titleLocked = true;
+  }
+  if (mem) {
+    mem.title = title;
+    mem.titleLocked = true;
+  }
+  closeSheet();
+  try {
+    await refresh();
+  } catch {
+    render();
+  }
+  toast("Name saved on this device.");
+}
+
+async function deleteCached(id) {
+  memoryRoms.delete(id);
+  try {
+    await removeGame(id);
+  } catch (error) {
+    console.error(error);
+  }
+  games = games.filter((game) => game.id !== id);
+  closeSheet();
+  try {
+    await refresh();
+  } catch {
+    render();
+  }
 }
 
 async function leave() {
@@ -542,6 +900,12 @@ function showIosTip() {
   iosTip.hidden = !(appleMobile || ipadDesktop) || standalone;
 }
 
+function endDrag() {
+  dragDepth = 0;
+  dropVeil.hidden = true;
+  document.body.classList.remove("drop-hot");
+}
+
 function wire() {
   document.querySelector("#back").addEventListener("click", () => leave());
   document.querySelector("#export-sav").addEventListener("click", () => {
@@ -552,10 +916,14 @@ function wire() {
   });
   document.querySelector("#chooser-cancel").addEventListener("click", () => finishChoose(null));
   document.querySelector("#sheet-close").addEventListener("click", closeSheet);
-  document.querySelector("#sheet-play").addEventListener("click", () => {
-    const id = sheetEl.dataset.id;
-    closeSheet();
-    if (id) playStored(id);
+  document.querySelector("#sheet-rename").addEventListener("click", () => {
+    renameForm.hidden = false;
+    document.querySelector("#sheet-rename").hidden = true;
+    renameInput.focus();
+    renameInput.select();
+  });
+  renameForm.addEventListener("submit", (event) => {
+    saveRename(event);
   });
   document.querySelector("#sheet-export").addEventListener("click", () => {
     if (sheetEl.dataset.id) exportSav(sheetEl.dataset.id);
@@ -563,18 +931,26 @@ function wire() {
   document.querySelector("#sheet-import").addEventListener("click", () => {
     if (sheetEl.dataset.id) openSavPicker(sheetEl.dataset.id);
   });
-  document.querySelector("#sheet-remove").addEventListener("click", async () => {
+  document.querySelector("#sheet-remove").addEventListener("click", () => {
     const id = sheetEl.dataset.id;
     if (!id) return;
-    if (!confirm("Remove this cartridge from this device? The file you picked is not deleted.")) return;
-    await removeGame(id);
-    closeSheet();
-    await refresh();
+    const game = games.find((item) => item.id === id);
+    const label = game ? titleOf(game) : "this game";
+    if (!confirm(`Remove ${label} from this device? This deletes only the cached copy.`)) return;
+    deleteCached(id);
   });
+  sheetEl.addEventListener("click", (event) => {
+    if (event.target === sheetEl) closeSheet();
+  });
+
+  editToggle.addEventListener("click", () => setEditing(!editing));
+  for (const button of document.querySelectorAll(".filters button")) {
+    button.addEventListener("click", () => setFilter(button.dataset.filter));
+  }
 
   romInput.addEventListener("change", () => {
     if (!romInput.files?.length) return;
-    readFiles(romInput.files, romInput.dataset.system || null);
+    addFiles(romInput.files);
   });
   savInput.addEventListener("change", () => {
     const file = savInput.files && savInput.files[0];
@@ -586,16 +962,12 @@ function wire() {
     event.preventDefault();
     dragDepth += 1;
     dropVeil.hidden = false;
+    document.body.classList.add("drop-hot");
   });
   document.addEventListener("dragover", (event) => {
     if (!event.dataTransfer) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
-    const cabinet = event.target.closest?.(".cabinet");
-    document.querySelectorAll(".cabinet.drop-hot").forEach((node) => {
-      if (node !== cabinet) node.classList.remove("drop-hot");
-    });
-    if (cabinet) cabinet.classList.add("drop-hot");
   });
   document.addEventListener("dragleave", () => {
     dragDepth = Math.max(0, dragDepth - 1);
@@ -604,15 +976,23 @@ function wire() {
   document.addEventListener("drop", (event) => {
     if (!event.dataTransfer) return;
     event.preventDefault();
-    const cabinet = event.target.closest?.(".cabinet");
     const files = event.dataTransfer.files;
     endDrag();
     if (document.body.classList.contains("playing") || !files?.length) return;
-    readFiles(files, cabinet ? cabinet.dataset.system : null);
+    addFiles(files);
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && document.body.classList.contains("playing")) leave();
+    if (event.key !== "Escape") return;
+    if (!sheetEl.hidden) {
+      closeSheet();
+      return;
+    }
+    if (!chooserEl.hidden) {
+      finishChoose(null);
+      return;
+    }
+    if (document.body.classList.contains("playing")) leave();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushActiveSave();
@@ -623,16 +1003,15 @@ function wire() {
   }
 }
 
-function endDrag() {
-  dragDepth = 0;
-  dropVeil.hidden = true;
-  document.querySelectorAll(".cabinet.drop-hot").forEach((node) => node.classList.remove("drop-hot"));
-}
-
 showIosTip();
+filter = storedFilter();
+for (const button of document.querySelectorAll(".filters button")) {
+  button.setAttribute("aria-selected", button.dataset.filter === filter ? "true" : "false");
+}
 wire();
+render();
 refresh().catch((error) => {
   console.error(error);
-  toast("This browser blocked local storage. You can still insert a cartridge for this visit.");
+  toast("This browser blocked local storage. Games you add stay for this visit only.");
   render();
 });

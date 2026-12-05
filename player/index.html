@@ -23,19 +23,32 @@
         <p>ON THE BAR</p>
       </div>
       <p class="legal">Plays files you already own. Nothing is uploaded, and this site does not host games, BIOS, or saves.</p>
-      <p id="ios-tip" hidden>On iPhone or iPad: tap Share, then Add to Home Screen. Open cartridges from the Files app.</p>
+      <p id="ios-tip" hidden>On iPhone or iPad: tap Share, then Add to Home Screen. Then use Add games and pick files from the Files app.</p>
       <details class="fineprint">
-        <summary>Cabinets, saves, and drag and drop</summary>
-        <p>Tap a dark cabinet to play the last cartridge for that system. Tap Insert to pick a new one. You can select a matching .sav at the same time. On a computer, drop a game file on a cabinet. Battery saves and save states stay in this browser. Export writes a .sav you can keep in Files.</p>
-        <p>Game Boy, Game Boy Color, Game Boy Advance, Genesis / Mega Drive, and 32X. Arcade is not on the floor: MAME needs BIOS sets this page will not ship.</p>
+        <summary>Library, saves, and drag and drop</summary>
+        <p>Each game you add is its own tile, sorted A to Z. Tap a tile to play it. Add games takes several files at once. A .sav with the same name is stored with that game. Hold a tile, or tap Edit, to rename it or remove the copy cached on this device. The file you picked is not deleted.</p>
+        <p>Battery saves and save states stay in this browser, one set per game. Export writes a .sav you can keep in Files. On a computer, drop files anywhere on the page.</p>
+        <p>Game Boy, Game Boy Color, Game Boy Advance, Genesis / Mega Drive, and 32X. A .bin is added when it has a Genesis header. Arcade is not on the floor: MAME needs BIOS sets this page will not ship.</p>
       </details>
     </header>
+    <div class="library-bar">
+      <div class="filters" role="tablist" aria-label="Filter by system">
+        <button type="button" role="tab" data-filter="all" aria-selected="true">All</button>
+        <button type="button" role="tab" data-filter="gb" aria-selected="false">GB</button>
+        <button type="button" role="tab" data-filter="gbc" aria-selected="false">GBC</button>
+        <button type="button" role="tab" data-filter="gba" aria-selected="false">GBA</button>
+        <button type="button" role="tab" data-filter="genesis" aria-selected="false">Genesis</button>
+        <button type="button" role="tab" data-filter="32x" aria-selected="false">32X</button>
+      </div>
+      <button type="button" id="edit-toggle" aria-pressed="false">Edit</button>
+    </div>
+    <p class="hint-line">Tap a game to play. Hold a tile, or use Edit, to rename or remove it.</p>
     <div id="floor" class="floor"></div>
   </main>
 
   <section id="play" hidden aria-label="Now playing">
     <header class="playbar">
-      <button type="button" id="back">Cabinet</button>
+      <button type="button" id="back">Library</button>
       <div id="play-title"></div>
       <button type="button" id="import-sav">Import .sav</button>
       <button type="button" id="export-sav">Export .sav</button>
@@ -46,7 +59,7 @@
 
   <div id="chooser" hidden>
     <div class="chooser-card">
-      <h2>Which cabinet is this zip for?</h2>
+      <h2 id="chooser-title">Which system is this zip for?</h2>
       <div id="chooser-list"></div>
       <button type="button" id="chooser-cancel">Cancel</button>
     </div>
@@ -55,8 +68,13 @@
   <div id="sheet" hidden>
     <div class="sheet" role="dialog" aria-labelledby="sheet-title">
       <h2 id="sheet-title"></h2>
+      <form id="rename-form" class="rename-form" hidden>
+        <label for="rename-input">Name on this device</label>
+        <input id="rename-input" name="title" maxlength="80" autocomplete="off" enterkeyhint="done" required>
+        <button type="submit">Save name</button>
+      </form>
       <div class="sheet-actions">
-        <button type="button" id="sheet-play">Play</button>
+        <button type="button" id="sheet-rename">Rename</button>
         <button type="button" id="sheet-export">Export .sav</button>
         <button type="button" id="sheet-import">Import .sav</button>
         <button type="button" id="sheet-remove">Remove from this device</button>
@@ -65,10 +83,10 @@
     </div>
   </div>
 
-  <div id="dropveil" hidden>DROP ON A CABINET</div>
+  <div id="dropveil" hidden>DROP GAMES TO ADD</div>
   <div id="toast" hidden role="status"></div>
 
-  <input id="rom-input" type="file" hidden multiple accept=".gb,.gbc,.gba,.md,.gen,.bin,.smd,.32x,.zip,.sav,.srm">
+  <input id="rom-input" type="file" hidden multiple accept=".gb,.gbc,.gba,.md,.gen,.smd,.bin,.32x,.zip,.sav,.srm">
   <input id="sav-input" type="file" hidden accept=".sav,.srm,application/octet-stream">
   <script type="module" src="./js/app.js"></script>
 </body>

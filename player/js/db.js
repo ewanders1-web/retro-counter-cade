@@ -79,7 +79,7 @@ export function putCartridge(meta, romBuffer) {
   );
 }
 
-export function touchPlayed(id, lastPlayed) {
+export function patchGame(id, fields) {
   return openDb().then(
     (db) =>
       new Promise((resolve, reject) => {
@@ -89,12 +89,20 @@ export function touchPlayed(id, lastPlayed) {
         request.onsuccess = () => {
           const meta = request.result;
           if (!meta) return;
-          meta.lastPlayed = lastPlayed;
+          const next = { ...fields };
+          delete next.id;
+          delete next.rom;
+          delete next.sav;
+          Object.assign(meta, next);
           store.put(meta);
         };
         done(tx, resolve, reject);
       }),
   );
+}
+
+export function touchPlayed(id, lastPlayed) {
+  return patchGame(id, { lastPlayed });
 }
 
 export function putSave(id, savBuffer, { force = false } = {}) {
@@ -116,21 +124,7 @@ export function putSave(id, savBuffer, { force = false } = {}) {
 }
 
 export function clearForceSav(id) {
-  return openDb().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        const tx = db.transaction("games", "readwrite");
-        const store = tx.objectStore("games");
-        const request = store.get(id);
-        request.onsuccess = () => {
-          const meta = request.result;
-          if (!meta) return;
-          meta.forceSav = false;
-          store.put(meta);
-        };
-        done(tx, resolve, reject);
-      }),
-  );
+  return patchGame(id, { forceSav: false });
 }
 
 export function removeGame(id) {
