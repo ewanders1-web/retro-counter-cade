@@ -1,6 +1,13 @@
-import { FILE_ACCEPT, detectSystem, extensionOf, systemById, SYSTEMS } from "./systems.js";
-import { readZip } from "./zip.js";
-import { cleanTitle, isJunkTitle, matchSave, stateKeyFor, titleForGame } from "./names.js";
+import {
+  FILE_ACCEPT,
+  classifyZipNames,
+  extensionOf,
+  systemById,
+  SYSTEMS,
+  validateRom,
+} from "./systems.js";
+import { listZip, readZip } from "./zip.js";
+import { arcadeTitle, cleanTitle, isJunkTitle, matchSave, stateKeyFor, titleForGame } from "./names.js";
 import {
   clearForceSav,
   getGame,
@@ -154,18 +161,52 @@ async function migrate(list) {
           console.error(error);
         }
       }
-      patch.title = titleForGame(game.name, game.system, bytes);
+      patch.title = game.system === "arcade" ? arcadeTitle(game.name) : titleForGame(game.name, game.system, bytes);
     }
-    if (!Object.keys(patch).length) continue;
-    try {
-      await patchGame(game.id, patch);
-      Object.assign(game, patch);
-    } catch (error) {
-      console.error(error);
-      Object.assign(game, patch);
+    if (Object.keys(patch).length) {
+      try {
+        await patchGame(game.id, patch);
+        Object.assign(game, patch);
+      } catch (error) {
+        console.error(error);
+        Object.assign(game, patch);
+      }
     }
+    await auditCached(game);
   }
   return list;
+}
+
+async function auditCached(game) {
+  if (game.headerOk || game.unsupported) return;
+  let rom = null;
+  try {
+    const full = await getGame(game.id);
+    rom = full?.rom ? new Uint8Array(full.rom) : null;
+  } catch (error) {
+    console.error(error);
+    return;
+  }
+  if (!rom) return;
+  let ok = false;
+  if (game.system === "arcade") {
+    try {
+      const kind = classifyZipNames(await listZip(rom)).kind;
+      ok = kind === "arcade" || kind === "bins";
+    } catch (error) {
+      console.error(error);
+      ok = false;
+    }
+  } else {
+    ok = validateRom(game.name, rom).id === game.system;
+  }
+  const patch = ok ? { headerOk: true } : { unsupported: true };
+  try {
+    await patchGame(game.id, patch);
+  } catch (error) {
+    console.error(error);
+  }
+  Object.assign(game, patch);
 }
 
 async function refresh() {
@@ -248,8 +289,10 @@ function gameTile(game) {
     ink: "#fff",
   };
   const label = titleOf(game);
+  const unsupported = Boolean(game.unsupported);
+  const badge = unsupported ? "Unsupported" : system.badge;
   const article = document.createElement("article");
-  article.className = "cabinet has-cart game-tile";
+  article.className = "cabinet has-cart game-tile" + (unsupported ? " is-unsupported" : "");
   article.dataset.id = game.id;
   article.dataset.system = game.system;
 
@@ -258,7 +301,8 @@ function gameTile(game) {
   main.className = "cab-main";
   main.style.setProperty("--marquee", system.marquee);
   main.style.setProperty("--ink", system.ink);
-  main.setAttribute("aria-label", `${editing ? "Edit" : "Play"} ${label}, ${system.badge}`);
+  const verb = unsupported ? "Remove" : editing ? "Edit" : "Play";
+  main.setAttribute("aria-label", `${verb} ${label}, ${badge}`);
   main.title = label;
   main.innerHTML = `
     <span class="marquee">
@@ -276,13 +320,17 @@ function gameTile(game) {
     <span class="power-led" aria-hidden="true"></span>
   `;
   main.querySelector(".marquee-title").textContent = label;
-  main.querySelector(".badge").textContent = system.badge;
-  main.querySelector(".crt-action").textContent = editing ? "TAP TO EDIT" : "TAP TO PLAY";
+  main.querySelector(".badge").textContent = badge;
+  main.querySelector(".crt-action").textContent = unsupported
+    ? "TAP TO REMOVE"
+    : editing
+      ? "TAP TO EDIT"
+      : "TAP TO PLAY";
   bindPress(
     main,
     () => openSheet(game.id),
     () => {
-      if (editing) openSheet(game.id);
+      if (unsupported || editing) openSheet(game.id);
       else playStored(game.id);
     },
   );
@@ -434,32 +482,58 @@ async function addFiles(fileList) {
   }
 }
 
+function notSupported(name) {
+  return `Not supported: ${baseName(name)}`;
+}
+
 async function takeZip(name, buffer, roms, savs, notes) {
-  let entries = [];
+  let names = [];
   try {
-    entries = await readZip(buffer);
+    names = await listZip(buffer);
   } catch (error) {
-    notes.push(`${baseName(name)}: ${error.message || "couldn't be read."}`);
+    console.error(error);
+    notes.push(notSupported(name));
     return;
   }
-  let found = 0;
-  for (const entry of entries) {
+  const kind = classifyZipNames(names).kind;
+  if (kind === "reject") {
+    notes.push(notSupported(name));
+    return;
+  }
+  if (kind === "arcade") {
+    roms.push({ name: baseName(name), data: buffer, system: "arcade" });
+    return;
+  }
+  let extracted = [];
+  try {
+    extracted = await readZip(buffer);
+  } catch (error) {
+    console.error(error);
+    notes.push(notSupported(name));
+    return;
+  }
+  let added = false;
+  for (const entry of extracted) {
     const ext = extensionOf(entry.name);
     if (ext === "sav" || ext === "srm") {
       savs.push(entry);
-      found += 1;
-    } else if (ext && ext !== "zip") {
-      roms.push(entry);
-      found += 1;
+      continue;
     }
+    if (kind === "console" && ext !== "gb" && ext !== "gbc" && ext !== "gba" && ext !== "md" && ext !== "gen" && ext !== "smd" && ext !== "32x" && ext !== "bin") {
+      continue;
+    }
+    if (kind === "bins" && ext !== "bin") continue;
+    const detected = validateRom(entry.name, new Uint8Array(entry.data));
+    if (!detected.id) continue;
+    roms.push({ name: entry.name, data: entry.data, system: detected.id });
+    added = true;
   }
-  if (found) return;
-  const systemId = await chooseSystem(`Which system is ${baseName(name)} for?`);
-  if (!systemId) {
-    notes.push(`Skipped ${baseName(name)}.`);
+  if (added) return;
+  if (kind === "bins") {
+    roms.push({ name: baseName(name), data: buffer, system: "arcade" });
     return;
   }
-  roms.push({ name, data: buffer, system: systemId });
+  notes.push(notSupported(name));
 }
 
 async function storeRom(rom) {
@@ -467,28 +541,30 @@ async function storeRom(rom) {
   const buffer = exactBuffer(bytes);
   let systemId = rom.system || "";
   if (!systemId) {
-    const detected = detectSystem(rom.name, bytes);
-    if (detected.error) return { status: "skip", message: `${baseName(rom.name)}: ${detected.error}` };
-    if (!detected.id) return { status: "skip", message: `Skipped ${baseName(rom.name)}.` };
+    const detected = validateRom(rom.name, bytes);
+    if (!detected.id) return { status: "skip", message: notSupported(rom.name) };
     systemId = detected.id;
   }
   const hash = await fingerprint(buffer);
   const id = `${systemId}:${hash}`;
   const prior = games.find((game) => game.id === id);
   if (prior) return { status: "exists", title: titleOf(prior), id };
-  const title = titleForGame(rom.name, systemId, bytes);
+  const title = systemId === "arcade" ? arcadeTitle(rom.name) : titleForGame(rom.name, systemId, bytes);
+  const storedName = baseName(rom.name);
   const meta = {
     id,
     system: systemId,
-    name: baseName(rom.name),
+    name: storedName,
     title,
     titleLocked: false,
-    stateKey: stateKeyFor(rom.name, id),
+    stateKey: stateKeyFor(storedName, id),
     size: buffer.byteLength,
     numericId: numericId(hash),
     addedAt: Date.now(),
     lastPlayed: 0,
     forceSav: false,
+    headerOk: true,
+    unsupported: false,
   };
   try {
     await putCartridge(meta, buffer);
@@ -553,6 +629,11 @@ async function loadPlayable(id) {
 
 async function playStored(id) {
   const game = await loadPlayable(id);
+  const known = games.find((item) => item.id === id);
+  if (game?.unsupported || known?.unsupported) {
+    openSheet(id);
+    return;
+  }
   if (!game?.rom) {
     toast("That game is no longer stored in this browser.");
     try {
@@ -568,7 +649,6 @@ async function playStored(id) {
   } catch (error) {
     console.error(error);
   }
-  const known = games.find((item) => item.id === id);
   if (known) known.lastPlayed = game.lastPlayed;
   await launch(game);
 }
@@ -608,16 +688,65 @@ async function launch(game) {
   gameHost.appendChild(slot);
 
   const touch = wantsTouchControls();
-  const filename = game.name && extensionOf(game.name) ? game.name : `game.${system.exts[0]}`;
+  const arcade = system.id === "arcade";
+  const filename = arcade
+    ? (String(game.name).toLowerCase().endsWith(".zip") ? game.name : `${arcadeTitle(game.name)}.zip`)
+    : game.name && extensionOf(game.name)
+      ? game.name
+      : `game.${system.exts[0]}`;
   const defaults = {
     "save-state-location": "browser",
     "save-save-interval": "30",
   };
   if (touch) defaults["virtual-gamepad"] = "enabled";
 
+  const failPanel = document.querySelector("#load-failed");
+  const gameBox = document.querySelector("#game");
+  failPanel.hidden = true;
+  gameBox.hidden = false;
+  let loadFailed = false;
+  const showLoadFailed = () => {
+    if (loadFailed || active?.id !== game.id) return;
+    loadFailed = true;
+    failPanel.hidden = false;
+    gameBox.hidden = true;
+    playStatus.textContent = "";
+    try {
+      window.EJS_emulator?.pause?.();
+      window.EJS_emulator?.gameManager?.toggleMainLoop?.(0);
+    } catch (error) {
+      console.error(error);
+    }
+  };
+  const failPattern =
+    /required files are missing|could not load content|failed to load content|machine cannot be run|fatal error|driver not found|failed to start game|error downloading core|outdated graphics driver/i;
+  const previousLog = console.log;
+  console.log = (...args) => {
+    const line = args.map((item) => (typeof item === "string" ? item : "")).join(" ");
+    if (failPattern.test(line)) showLoadFailed();
+    previousLog(...args);
+  };
+  // Core stdout is only forwarded when this flag is set. That is how a
+  // RetroArch "no content" boot (Main Menu / Load Content) gets reported.
+  window.EJS_DEBUG_XX = true;
+
   window.EJS_player = "#emu";
   window.EJS_core = system.core;
-  window.EJS_gameUrl = new File([game.rom], filename, { type: "application/octet-stream" });
+  window.EJS_gameUrl = new File([game.rom], filename, {
+    type: arcade ? "application/zip" : "application/octet-stream",
+  });
+  if (arcade && touch) {
+    window.EJS_VirtualGamepadSettings = [
+      { type: "dpad", id: "dpad", location: "left", left: "50%", top: "50%", joystickInput: false, inputValues: [4, 5, 6, 7] },
+      { type: "button", text: "1", id: "b1", location: "right", left: 81, top: 40, bold: true, input_value: 0 },
+      { type: "button", text: "2", id: "b2", location: "right", left: 10, top: 70, bold: true, input_value: 8 },
+      { type: "button", text: "3", id: "b3", location: "right", left: 40, top: 0, bold: true, input_value: 1 },
+      { type: "button", text: "Coin", id: "coin", location: "center", left: -8, fontSize: 15, block: true, input_value: 2 },
+      { type: "button", text: "Start", id: "start", location: "center", left: 72, fontSize: 15, block: true, input_value: 3 },
+    ];
+  } else {
+    delete window.EJS_VirtualGamepadSettings;
+  }
   window.EJS_gameName = game.stateKey || stateKeyFor(game.name, game.id);
   window.EJS_gameID = game.numericId;
   window.EJS_pathtodata = CORE_CDN;
@@ -657,11 +786,19 @@ async function launch(game) {
     emu.on("exit", () => {
       setTimeout(() => leave(), 350);
     });
-    playStatus.textContent = touch
-      ? "Tap POWER. The on-screen pad sits over the picture."
-      : "Tap POWER. A keyboard or USB gamepad works from here.";
+    playStatus.textContent = arcade
+      ? "Tap POWER. Coin and Start are on the pad."
+      : touch
+        ? "Tap POWER. The on-screen pad sits over the picture."
+        : "Tap POWER. A keyboard or USB gamepad works from here.";
+    const watch = new MutationObserver(() => {
+      const errorText = document.querySelector(".ejs_error_text");
+      if (errorText && errorText.textContent.trim()) showLoadFailed();
+    });
+    watch.observe(playEl, { childList: true, subtree: true, characterData: true });
   };
   window.EJS_onGameStart = () => {
+    if (loadFailed) return;
     if (touch) showTouchPad();
     onGameStart(game);
   };
@@ -820,6 +957,9 @@ function openSheet(id) {
   if (!game) return;
   sheetEl.dataset.id = id;
   sheetEl.querySelector("#sheet-title").textContent = titleOf(game);
+  const note = document.querySelector("#sheet-note");
+  note.hidden = !game.unsupported;
+  note.textContent = game.unsupported ? "This file isn't a game this player can run." : "";
   renameForm.hidden = true;
   renameInput.value = titleOf(game);
   document.querySelector("#sheet-rename").hidden = false;
@@ -908,6 +1048,7 @@ function endDrag() {
 
 function wire() {
   document.querySelector("#back").addEventListener("click", () => leave());
+  document.querySelector("#load-failed-back").addEventListener("click", () => leave());
   document.querySelector("#export-sav").addEventListener("click", () => {
     if (active) exportSav(active.id);
   });

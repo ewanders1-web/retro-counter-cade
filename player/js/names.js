@@ -196,6 +196,61 @@ export function matchSave(savName, library) {
   return null;
 }
 
+const ARCADE_SETS = {
+  alienar: "Alien Arena",
+  carpolo: "Car Polo",
+  circus: "Circus",
+  circuso: "Circus",
+  crash: "Crash",
+  falcnwlda: "Falcons Wild",
+  falcnwldb: "Falcons Wild",
+  fax: "FAX",
+  fax2: "FAX",
+  fireone: "Fire One",
+  gridlee: "Gridlee",
+  hardhat: "Hard Hat",
+  looping: "Looping",
+  ripcord: "Rip Cord",
+  robby: "Robby Roto",
+  robotbwl: "Robot Bowl",
+  sidetrac: "Side Trak",
+  spectar: "Spectar",
+  starfire: "Star Fire",
+  starfirea: "Star Fire",
+  starfir2: "Star Fire",
+  supertnk: "Super Tank",
+  targ: "Targ",
+  teetert: "Teeter Torture",
+  topgunnr: "Top Gunner",
+  victory: "Victory",
+  victorba: "Victory",
+  witchcrde: "Witch Card",
+  witchgme: "Witch Game",
+  witchjol: "Jolli Witch",
+  starwars: "Star Wars",
+  tempest: "Tempest",
+};
+
+const ARCADE_PREFIXES = [
+  ["wldwitch", "Wild Witch"],
+  ["wstrike", "Witch Strike"],
+  ["wtchjack", "Witch Jack"],
+  ["wupndown", "Witch Up & Down"],
+];
+
+/** MAME identifies a set by the zip's base name. Known free sets get a title. */
+export function arcadeTitle(filename) {
+  const set = String(filename || "")
+    .replace(/^.*[/\\]/, "")
+    .replace(/\.zip$/i, "")
+    .toLowerCase();
+  if (ARCADE_SETS[set]) return ARCADE_SETS[set];
+  for (const [prefix, title] of ARCADE_PREFIXES) {
+    if (set.startsWith(prefix)) return title;
+  }
+  return set || "Arcade";
+}
+
 /** Frozen form of the cabinet build's EJS_gameName. */
 export function stateKeyFor(filename, id) {
   const base = String(filename || "")

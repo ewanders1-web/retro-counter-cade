@@ -48,8 +48,7 @@ async function inflateEntry(bytes, view, entry) {
   return inflated;
 }
 
-export async function readZip(buffer) {
-  const bytes = asBytes(buffer);
+function readCentralDirectory(bytes) {
   if (bytes.length < 22) throw new Error("This zip couldn't be read.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const eocd = findEocd(bytes);
@@ -59,7 +58,6 @@ export async function readZip(buffer) {
   if (!count || count > MAX_ENTRIES || cdOffset > bytes.length) {
     throw new Error("This zip couldn't be read.");
   }
-
   const entries = [];
   let cursor = cdOffset;
   for (let index = 0; index < count; index += 1) {
@@ -82,6 +80,18 @@ export async function readZip(buffer) {
     if (!base || name.endsWith("/") || base.startsWith(".") || name.includes("__MACOSX")) continue;
     entries.push({ name: base, flags, method, compSize, uncompSize, localOffset });
   }
+  return { view, entries };
+}
+
+/** Names only. Arcade sets are identified from these and are not inflated. */
+export async function listZip(buffer) {
+  const bytes = asBytes(buffer);
+  return readCentralDirectory(bytes).entries.map((entry) => entry.name);
+}
+
+export async function readZip(buffer) {
+  const bytes = asBytes(buffer);
+  const { view, entries } = readCentralDirectory(bytes);
 
   const files = [];
   for (const entry of entries) {
