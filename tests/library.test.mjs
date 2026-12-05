@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import { deflateRawSync, crc32 } from "node:zlib";
 import test from "node:test";
-import { detectSystem, hasSegaHeader } from "../player/js/systems.js";
+import {
+  GAME_BOY_LOGO,
+  classifyZipNames,
+  detectSystem,
+  has32xHeader,
+  hasGbaHeader,
+  hasSegaHeader,
+} from "../player/js/systems.js";
 import { readZip } from "../player/js/zip.js";
 import {
+  arcadeTitle,
   cleanTitle,
   headerTitle,
   isJunkTitle,
@@ -59,23 +67,63 @@ test("junk filenames fall back to the cartridge header", () => {
   assert.equal(titleForGame("games.zip", "gb", gb), "games");
 });
 
-test("a .bin is Genesis only when SEGA sits at 0x100", () => {
+function gameBoy(title, { cgb = false } = {}) {
+  const rom = bytes(0x150);
+  rom.set(GAME_BOY_LOGO, 0x104);
+  writeAscii(rom, 0x134, title);
+  if (cgb) rom[0x143] = 0xc0;
+  return rom;
+}
+
+test("headers decide the system, and unsupported files are refused", () => {
   const genesis = bytes(0x200);
   writeAscii(genesis, 0x100, "SEGA GENESIS");
   assert.equal(hasSegaHeader(genesis), true);
   assert.deepEqual(detectSystem("streets.bin", genesis), { id: "genesis" });
   assert.deepEqual(detectSystem("Sonic.md", genesis), { id: "genesis" });
-  assert.deepEqual(detectSystem("After_Burner.32x"), { id: "32x" });
-  assert.deepEqual(detectSystem("land.gb"), { id: "gb" });
-  assert.deepEqual(detectSystem("land.gbc"), { id: "gbc" });
-  assert.deepEqual(detectSystem("land.gba"), { id: "gba" });
+
+  const x32 = bytes(0x200);
+  writeAscii(x32, 0x100, "SEGA 32X      ");
+  assert.equal(has32xHeader(x32), true);
+  assert.deepEqual(detectSystem("After_Burner.32x", x32), { id: "32x" });
+  assert.deepEqual(detectSystem("After_Burner.32x", genesis).error, "Not supported.");
+
+  const gb = gameBoy("TETRIS");
+  const gbc = gameBoy("ZELDA", { cgb: true });
+  assert.deepEqual(detectSystem("land.gb", gb), { id: "gb" });
+  assert.deepEqual(detectSystem("land.gb", gbc), { id: "gbc" });
+  assert.deepEqual(detectSystem("land.gbc", gbc), { id: "gbc" });
+  assert.equal(detectSystem("land.gb", bytes(0x150)).error, "Not supported.");
+
+  const gba = bytes(0x100);
+  writeAscii(gba, 0xa0, "METROID");
+  gba[0xb2] = 0x96;
+  assert.equal(hasGbaHeader(gba), true);
+  assert.deepEqual(detectSystem("land.gba", gba), { id: "gba" });
+  assert.equal(detectSystem("land.gba", bytes(0x100)).error, "Not supported.");
+
   assert.deepEqual(detectSystem("pack.zip"), { kind: "zip" });
   assert.deepEqual(detectSystem("land.sav"), { kind: "sav" });
+  assert.equal(detectSystem("side.tap", bytes(16)).error, "Not supported.");
+  assert.equal(detectSystem("notes.txt").error, "Not supported.");
 
   const other = bytes(0x200);
   writeAscii(other, 0x100, "NOPE");
-  assert.equal(detectSystem("notes.bin", other).error, "no Genesis SEGA header.");
-  assert.equal(detectSystem("notes.txt").error, "isn't a game file this player knows.");
+  assert.equal(detectSystem("notes.bin", other).error, "Not supported.");
+});
+
+test("zip names split arcade sets from cartridges and tapes", () => {
+  assert.equal(classifyZipNames(["epr.1", "readme.txt"]).kind, "arcade");
+  assert.equal(classifyZipNames(["game.gb"]).kind, "console");
+  assert.equal(classifyZipNames(["chip.bin"]).kind, "bins");
+  assert.equal(classifyZipNames(["side_a.tap"]).kind, "reject");
+  assert.equal(classifyZipNames(["disk.d64", "notes.txt"]).kind, "reject");
+  assert.equal(classifyZipNames(["readme.txt"]).kind, "reject");
+  assert.equal(arcadeTitle("topgunnr.zip"), "Top Gunner");
+  assert.equal(arcadeTitle("wldwitcha.zip"), "Wild Witch");
+  assert.equal(arcadeTitle("starwars.zip"), "Star Wars");
+  assert.equal(arcadeTitle("tempest.zip"), "Tempest");
+  assert.equal(arcadeTitle("notaset.zip"), "notaset");
 });
 
 test("saves match one game by base name", () => {

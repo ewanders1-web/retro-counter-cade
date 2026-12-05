@@ -1,4 +1,4 @@
-const CACHE = "counter-cade-shell-v2";
+const CACHE = "counter-cade-shell-v3";
 const SHELL = [
   "./",
   "./index.html",

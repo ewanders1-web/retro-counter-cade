@@ -28,7 +28,7 @@
         <summary>Library, saves, and drag and drop</summary>
         <p>Each game you add is its own tile, sorted A to Z. Tap a tile to play it. Add games takes several files at once. A .sav with the same name is stored with that game. Hold a tile, or tap Edit, to rename it or remove the copy cached on this device. The file you picked is not deleted.</p>
         <p>Battery saves and save states stay in this browser, one set per game. Export writes a .sav you can keep in Files. On a computer, drop files anywhere on the page.</p>
-        <p>Game Boy, Game Boy Color, Game Boy Advance, Genesis / Mega Drive, and 32X. A .bin is added when it has a Genesis header. Arcade is not on the floor: MAME needs BIOS sets this page will not ship.</p>
+        <p>Game Boy, Game Boy Color, Game Boy Advance, Genesis / Mega Drive, 32X, and Arcade. A file is added only when its header matches that system. An arcade zip stays zipped, because MAME knows the game by the zip's name. A Commodore tape or any other unsupported file is refused. This page does not ship BIOS or ROM sets.</p>
       </details>
     </header>
     <div class="library-bar">
@@ -39,6 +39,7 @@
         <button type="button" role="tab" data-filter="gba" aria-selected="false">GBA</button>
         <button type="button" role="tab" data-filter="genesis" aria-selected="false">Genesis</button>
         <button type="button" role="tab" data-filter="32x" aria-selected="false">32X</button>
+        <button type="button" role="tab" data-filter="arcade" aria-selected="false">Arcade</button>
       </div>
       <button type="button" id="edit-toggle" aria-pressed="false">Edit</button>
     </div>
@@ -53,7 +54,13 @@
       <button type="button" id="import-sav">Import .sav</button>
       <button type="button" id="export-sav">Export .sav</button>
     </header>
-    <div id="game-frame"><div id="game"></div></div>
+    <div id="game-frame">
+      <div id="game"></div>
+      <div id="load-failed" hidden>
+        <p>This file didn't load</p>
+        <button type="button" id="load-failed-back">Back to Library</button>
+      </div>
+    </div>
     <p id="play-status" role="status"></p>
   </section>
 
@@ -68,6 +75,7 @@
   <div id="sheet" hidden>
     <div class="sheet" role="dialog" aria-labelledby="sheet-title">
       <h2 id="sheet-title"></h2>
+      <p id="sheet-note" hidden></p>
       <form id="rename-form" class="rename-form" hidden>
         <label for="rename-input">Name on this device</label>
         <input id="rename-input" name="title" maxlength="80" autocomplete="off" enterkeyhint="done" required>

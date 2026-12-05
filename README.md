@@ -29,7 +29,7 @@ To publish only `/player` later, open **Settings → Pages** and under **Build a
 
 Games already cached by the earlier one-cabinet-per-system build are shown as tiles the next time the library opens. Their save-state keys are left as they were, so a rename does not drop an old state.
 
-Accepted files: `.gb`, `.gbc`, `.gba`, `.md`, `.gen`, `.smd`, `.bin`, `.32x`, `.zip`, and `.sav` (`.srm` saves too). A `.bin` is Genesis / Mega Drive only when the bytes at `0x100` are `SEGA`. A `.zip` is unpacked in the browser and each game inside is added; if the zip doesn't say which system it is, the page asks. On a computer, drop files anywhere on the library.
+Accepted files: `.gb`, `.gbc`, `.gba`, `.md`, `.gen`, `.smd`, `.bin`, `.32x`, `.zip`, and `.sav` (`.srm` saves too). Each cartridge has to match its header: the Nintendo logo for Game Boy and Color, the GBA header byte `0x96`, `SEGA` at byte `0x100` for Genesis, and `SEGA 32X` for 32X. A zip of those cartridges is unpacked. A zip of MAME chip files is Arcade and is kept zipped under its original name. A zip of anything else, including a Commodore tape (`.tap`, `.t64`, `.d64`, `.prg`), is refused with "Not supported" and no tile is added. On a computer, drop files anywhere on the library.
 
 ## Systems
 
@@ -39,11 +39,10 @@ Accepted files: `.gb`, `.gbc`, `.gba`, `.md`, `.gen`, `.smd`, `.bin`, `.32x`, `.
 | Game Boy Color | GBC | `gb` (Gambatte) | `.gbc`, `.zip` |
 | Game Boy Advance | GBA | `gba` (mGBA) | `.gba`, `.zip` |
 | Genesis / Mega Drive | Genesis | `segaMD` (Genesis Plus GX) | `.md`, `.gen`, `.smd`, `.bin` with a `SEGA` header, `.zip` |
-| Sega 32X | 32X | `sega32x` (PicoDrive) | `.32x`, `.zip` |
+| Sega 32X | 32X | `sega32x` (PicoDrive) | `.32x` with a `SEGA 32X` header, `.zip` |
+| Arcade | Arcade | `mame` → `mame2003_plus` | A `.zip` of MAME chip files, passed to the core still zipped |
 
-BIOS files are not included. Gambatte, mGBA, and Genesis Plus GX boot commercial games without one. PicoDrive's 32X BIOS is optional; the core has a high-level replacement, so 32X games are not given a BIOS by this site.
-
-**Arcade / MAME is not included.** EmulatorJS's arcade core is MAME 2003. A useful arcade cabinet needs per-game ROM sets and, for Neo Geo and several other boards, BIOS zips. This site will not ship BIOS files, so that cabinet is left off the floor.
+BIOS files are not included and are not downloaded. Gambatte, mGBA, and Genesis Plus GX boot commercial games without one. PicoDrive's 32X BIOS is optional; the core has a high-level replacement, so 32X games are not given a BIOS by this site. Arcade uses your own MAME 2003-Plus set zip. Known free sets (such as `topgunnr` → Top Gunner and `tempest` → Tempest) are titled on the tile. Other set names are shown as the zip's base name. Neo Geo and other boards that need a BIOS zip will not boot here, because this site will not fetch or ship BIOS files. The on-screen arcade pad has Coin and Start. If a core opens with no game (the RetroArch menu), the page covers it and offers Back to Library. A cached file that fails the header check is marked Unsupported and can be removed.
 
 ## Local preview
 

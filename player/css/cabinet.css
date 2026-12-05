@@ -209,6 +209,14 @@ body.is-editing .game-tile {
   outline-offset: 2px;
 }
 
+.is-unsupported {
+  filter: grayscale(0.55);
+}
+
+.is-unsupported .badge {
+  background: #6a2030;
+}
+
 .cab-main {
   display: block;
   width: 100%;
@@ -436,6 +444,39 @@ body.playing #toast {
 #game, #emu, #game .ejs_parent {
   width: 100%;
   height: 100%;
+}
+
+#game[hidden] { display: none !important; }
+
+#load-failed {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  background: #07060a;
+  text-align: center;
+}
+
+#load-failed[hidden] { display: none !important; }
+
+#load-failed p {
+  margin: 0;
+  font-family: "Arial Black", Impact, sans-serif;
+  font-size: 1.35rem;
+  letter-spacing: 0.04em;
+}
+
+#load-failed button {
+  border: 1px solid #5c4038;
+  background: linear-gradient(180deg, #4a3034, #241416);
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 8px 18px;
+  color: var(--gold);
 }
 
 #play-status {
