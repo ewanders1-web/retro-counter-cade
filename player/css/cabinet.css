@@ -121,6 +121,34 @@ button {
   text-align: center;
 }
 
+.offline-row {
+  max-width: 1100px;
+  margin: 0 auto 14px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+#offline-download {
+  border: 1px solid #5c4038;
+  background: linear-gradient(180deg, #4a3034, #241416);
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 8px 16px;
+  color: var(--gold);
+}
+
+#offline-download:disabled { opacity: 0.65; }
+
+.storage-status {
+  margin: 0;
+  max-width: 36rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .library-bar {
   max-width: 1100px;
   margin: 16px auto 8px;
