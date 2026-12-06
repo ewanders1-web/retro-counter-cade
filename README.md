@@ -2,7 +2,7 @@
 
 A mobile-first page for playing game files you already own. It runs in Safari on iPhone and iPad, and in a desktop browser. Games are chosen from the device and cached in that browser's IndexedDB, one tile per game. Nothing is uploaded, and this repository does not contain ROMs, BIOS files, or saves.
 
-The emulator is [EmulatorJS](https://emulatorjs.org/) (GPL-3.0). Cores are loaded in the browser from `https://cdn.emulatorjs.org/stable/data/`. They are not vendored here. The first time you power on a system, the page needs a network connection to fetch that core. The game file itself is never fetched from a server.
+The emulator is [EmulatorJS](https://emulatorjs.org/) (GPL-3.0). Cores are loaded in the browser from `https://cdn.emulatorjs.org/stable/data/`. They are not vendored here. The first time you power on a system, the page needs a network connection to fetch that core. After that, the service worker keeps the loader and that core on the device, so the same system can power on offline. **Download for offline** fetches the legacy core for every system ahead of time. Games and saves stay in IndexedDB. Nothing is uploaded, and this repository does not contain ROMs or BIOS.
 
 ## Pages URL
 

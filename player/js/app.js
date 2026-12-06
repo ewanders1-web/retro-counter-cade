@@ -8,6 +8,7 @@ import {
 } from "./systems.js";
 import { listZip, readZip } from "./zip.js";
 import { arcadeTitle, cleanTitle, isJunkTitle, matchSave, stateKeyFor, titleForGame } from "./names.js";
+import { isAppleMobile, persistStorage, prefetchEmulatorAssets, refreshStorageStatus } from "./offline.js";
 import {
   clearForceSav,
   getGame,
@@ -39,6 +40,8 @@ const dropVeil = document.querySelector("#dropveil");
 const romInput = document.querySelector("#rom-input");
 const savInput = document.querySelector("#sav-input");
 const iosTip = document.querySelector("#ios-tip");
+const storageStatus = document.querySelector("#storage-status");
+const offlineButton = document.querySelector("#offline-download");
 const editToggle = document.querySelector("#edit-toggle");
 
 let games = [];
@@ -675,6 +678,7 @@ async function launch(game) {
   if (booting) return;
   booting = true;
   active = game;
+  persistStorage().then(() => refreshStorageStatus(storageStatus)).catch(() => {});
   applyingSav = false;
   closeSheet();
   homeEl.hidden = true;
@@ -1032,12 +1036,33 @@ async function leave() {
 }
 
 function showIosTip() {
-  const ua = navigator.userAgent || "";
-  const appleMobile = /iPhone|iPad|iPod/i.test(ua);
-  const ipadDesktop = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
   const standalone =
     navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
-  iosTip.hidden = !(appleMobile || ipadDesktop) || standalone;
+  iosTip.hidden = !isAppleMobile() || standalone;
+}
+
+async function downloadOffline() {
+  if (!offlineButton || offlineButton.disabled) return;
+  offlineButton.disabled = true;
+  const label = offlineButton.textContent;
+  try {
+    await persistStorage();
+    const result = await prefetchEmulatorAssets((progress) => {
+      offlineButton.textContent = `Downloading ${progress.done}/${progress.total}`;
+    });
+    toast(
+      result.failed
+        ? `Saved ${result.ok} emulator files. ${result.failed} could not be downloaded.`
+        : `Saved ${result.ok} emulator files on this device.`,
+    );
+  } catch (error) {
+    console.error(error);
+    toast("Couldn't download the emulator for offline play.");
+  } finally {
+    offlineButton.disabled = false;
+    offlineButton.textContent = label;
+    refreshStorageStatus(storageStatus);
+  }
 }
 
 function endDrag() {
@@ -1085,12 +1110,16 @@ function wire() {
   });
 
   editToggle.addEventListener("click", () => setEditing(!editing));
+  offlineButton?.addEventListener("click", () => {
+    downloadOffline();
+  });
   for (const button of document.querySelectorAll(".filters button")) {
     button.addEventListener("click", () => setFilter(button.dataset.filter));
   }
 
   romInput.addEventListener("change", () => {
     if (!romInput.files?.length) return;
+    persistStorage().then(() => refreshStorageStatus(storageStatus)).catch(() => {});
     addFiles(romInput.files);
   });
   savInput.addEventListener("change", () => {
@@ -1145,6 +1174,7 @@ function wire() {
 }
 
 showIosTip();
+refreshStorageStatus(storageStatus);
 filter = storedFilter();
 for (const button of document.querySelectorAll(".filters button")) {
   button.setAttribute("aria-selected", button.dataset.filter === filter ? "true" : "false");

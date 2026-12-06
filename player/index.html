@@ -23,11 +23,11 @@
         <p>ON THE BAR</p>
       </div>
       <p class="legal">Plays files you already own. Nothing is uploaded, and this site does not host games, BIOS, or saves.</p>
-      <p id="ios-tip" hidden>On iPhone or iPad: tap Share, then Add to Home Screen. Then use Add games and pick files from the Files app.</p>
+      <p id="ios-tip" hidden>On iPhone or iPad: tap Share, then Add to Home Screen, and open Counter-Cade from the icon. That makes Safari less likely to clear your games.</p>
       <details class="fineprint">
         <summary>Library, saves, and drag and drop</summary>
         <p>Each game you add is its own tile, sorted A to Z. Tap a tile to play it. Add games takes several files at once. A .sav with the same name is stored with that game. Hold a tile, or tap Edit, to rename it or remove the copy cached on this device. The file you picked is not deleted.</p>
-        <p>Battery saves and save states stay in this browser, one set per game. Export writes a .sav you can keep in Files. On a computer, drop files anywhere on the page.</p>
+        <p>Battery saves and save states stay in this browser, one set per game. Export writes a .sav you can keep in Files. On a computer, drop files anywhere on the page. Download for offline saves the emulator cores on this device after you have a network connection. The games themselves stay in this browser and are never uploaded.</p>
         <p>Game Boy, Game Boy Color, Game Boy Advance, Genesis / Mega Drive, 32X, and Arcade. A file is added only when its header matches that system. An arcade zip stays zipped, because MAME knows the game by the zip's name. A Commodore tape or any other unsupported file is refused. This page does not ship BIOS or ROM sets.</p>
       </details>
     </header>
@@ -44,6 +44,10 @@
       <button type="button" id="edit-toggle" aria-pressed="false">Edit</button>
     </div>
     <p class="hint-line">Tap a game to play. Hold a tile, or use Edit, to rename or remove it.</p>
+    <div class="offline-row">
+      <button type="button" id="offline-download">Download for offline</button>
+      <p id="storage-status" class="storage-status"></p>
+    </div>
     <div id="floor" class="floor"></div>
   </main>
 
